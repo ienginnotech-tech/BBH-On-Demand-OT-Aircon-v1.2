@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
 <title>BBH On-demand OT Aircon V1.0</title>
+<!-- V1.35: แสดงแถวทันที, Refresh ไม่เด้ง Login, ตรวจผลบันทึก, ACK/มอบหมายหลายรายการ, ลดการโพล -->
 <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Sarabun:wght@400;700&display=swap" rel="stylesheet">
 <style>
 /* ============================================================
@@ -1869,6 +1870,7 @@ body[data-theme="light"] .auth-divider{color:rgba(255,255,255,.5)}
         <select class="fselect" id="as-code" size="4" style="height:auto;min-height:80px;font-size:12px" onchange="showRateDesc(this.value)"></select>
         <div id="as-code-desc" style="margin-top:4px;font-size:11px;color:var(--accent);background:var(--surface2);padding:6px 10px;border-radius:6px;min-height:20px;display:none"></div>
       </div>
+      <div class="fg full" id="as-suggest-hint" style="display:none;font-size:11px;color:var(--amber);background:var(--surface2);padding:6px 10px;border-radius:6px"></div>
       <div class="fg"><label class="flabel">Billing Date Period (วันที่วางบิล)</label>
         <select class="fselect" id="as-billing">
           <option value="">— เลือก —</option>
@@ -2198,6 +2200,7 @@ function doLogin(){
     currentUser     = roleLabels[currentRole] || 'User';
   }
 
+  _saveSession();
   startApp();
 }
 
@@ -2207,6 +2210,7 @@ function showAuthErr(id,msg){
 }
 
 function doLogout(){
+  try{ sessionStorage.removeItem('bbh_sess'); }catch(e){}
   currentUser=null; currentRole=null; currentBuilding=null;
   document.getElementById('login-pass').value='';
   const lu = document.getElementById('login-user');
@@ -2326,30 +2330,6 @@ function updateNavBadges(){
 
 // Auto-refresh badge ทุก 30 วินาที
 let _badgeTimer = null;
-function startBadgeTimer(){
-  if(_badgeTimer) clearInterval(_badgeTimer);
-  _badgeTimer = setInterval(async()=>{
-    if(!USE_LIVE_API || !currentUser) return;
-    try{
-      const res = await apiGET({action:'readOps'});
-      if(res.tenantReqs)      gData.tenantReqs      = dedup(res.tenantReqs);
-      if(res.buildingAssigns) gData.buildingAssigns  = dedup(res.buildingAssigns);
-      if(res.engWork)         gData.engWork          = dedup(res.engWork);
-      if(res.csReport)        gData.csReport         = dedup(res.csReport);
-      // re-render ทุกหน้าที่เกี่ยวข้อง
-      renderEngTable();
-      renderBuildingTable();
-      renderTenantTable();
-      renderCSTable();
-      // อัปเดต badge หลัง render เสมอ
-      setTimeout(updateNavBadges, 100);
-      // อัปเดต indicator CLS Report
-      const el = document.getElementById('cs-refresh-indicator');
-      if(el) el.textContent='อัปเดต '+new Date().toLocaleTimeString('th-TH',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
-    }catch(e){ console.warn('badge timer error:',e.message); }
-  }, 30000);
-}
-
 function goPage(id, navEl){
   document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
   document.querySelectorAll('.nav-item').forEach(n=>n.classList.remove('active'));
@@ -2633,8 +2613,9 @@ function renderBuildingTable(){
 function renderBuildingRows(data, wrap){
   if(!wrap) return;
   if(!data.length){wrap.innerHTML=emptyState('ไม่มีข้อมูล');return;}
-  wrap.innerHTML=`<div class="table-wrap"><table>
-    <thead><tr><th>เลขที่</th><th>Tenant</th><th>Bld</th><th>Space</th><th>วันที่ขอเปิด-ปิด</th><th>เวลา</th><th>Admin</th><th>ช่าง</th><th>Billing</th><th></th></tr></thead>
+  window._bulkVisible = data.filter(r=>String(r['Admin helpdesk (Acknowledge/Reject)']||'').toLowerCase()!=='reject').map(r=>r['OT-AIR Work Request No.']||'');
+  wrap.innerHTML=`<div id="bulk-bar" style="display:none;position:sticky;top:0;z-index:5;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 10px;margin-bottom:6px;background:var(--surface2);border:1px solid var(--accent);border-radius:8px"></div><div class="table-wrap"><table>
+    <thead><tr><th style="width:26px"><input type="checkbox" onchange="bulkToggleAll(this.checked)" title="เลือกทั้งหมดที่เห็นอยู่"></th><th>เลขที่</th><th>Tenant</th><th>Bld</th><th>Space</th><th>วันที่ขอเปิด-ปิด</th><th>เวลา</th><th>Admin</th><th>ช่าง</th><th>Billing</th><th></th></tr></thead>
     <tbody>${data.map((r,i)=>{
       const ack=r['Admin helpdesk (Acknowledge/Reject)'];
       const isRejected = ack.toLowerCase()==='reject';
@@ -2668,6 +2649,7 @@ function renderBuildingRows(data, wrap){
         ? `${_sd}<br><span style="color:var(--accent);font-size:11px;opacity:.85">ถึง ${_fd}</span>`
         : _sd;
       return `<tr style="${rowStyle}">
+        <td>${isRejected?'':`<input type="checkbox" ${_bulkSel.has(r['OT-AIR Work Request No.']||'')?'checked':''} onchange="bulkToggle('${_no}',this.checked)">`}</td>
         <td><strong style="color:${isRejected?'var(--rose)':'var(--accent)'}">${r['OT-AIR Work Request No.']||'—'}</strong>${monthlyBadgeFor(r)}</td>
         <td style="font-size:11px;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${r['Name']||'—'}</td>
         <td>${bldTag(r['Building'])}</td>
@@ -2681,6 +2663,7 @@ function renderBuildingRows(data, wrap){
       </tr>`;
     }).join('')}</tbody>
   </table></div>`;
+  bulkUpdateBar();
 }
 
 function setFB(btn,f){
@@ -2925,33 +2908,48 @@ function doAssignByNo(noEnc){
   if(i<0){toast('⚠️ ไม่พบคำขอ '+no);return;}
   doAssign(i);
 }
-async function doAck(i){
-  const r=gData.buildingAssigns[i]; if(!r)return;
+async function doAck(i, opts){
+  opts=opts||{};
+  const r=gData.buildingAssigns[i]; if(!r)return false;
   const no=r['OT-AIR Work Request No.'];
+  // V1.35: เก็บค่าเดิมไว้ย้อนกลับ ถ้าเซิร์ฟเวอร์บันทึกไม่สำเร็จ
+  const old={a:r['Admin helpdesk (Acknowledge/Reject)'],d:r['Building Date recording'],m:r['Manager Consider(Approved/Waiting/Reject)'],mn:r['Manager Name']};
+  const tIdx=gData.tenantReqs.findIndex(t=>t['OT-AIR Work Request No.']===''+no);
+  const oldT = tIdx>=0 ? {a:gData.tenantReqs[tIdx]['Admin helpdesk (Acknowledge/Reject)'],m:gData.tenantReqs[tIdx]['Manager Consider(Approved/Waiting/Reject)']} : null;
   r['Admin helpdesk (Acknowledge/Reject)']='Acknowledge';
   r['Building Date recording']=nowStr();
   // ไม่มี Manager แล้ว — Auto-approve ทันที
   r['Manager Consider(Approved/Waiting/Reject)']='Approved';
   r['Manager Name']='Auto';
   // Sync กลับ tenantReqs
-  const tIdx=gData.tenantReqs.findIndex(t=>t['OT-AIR Work Request No.']===''+no);
   if(tIdx>=0){
     gData.tenantReqs[tIdx]['Admin helpdesk (Acknowledge/Reject)']='Acknowledge';
     gData.tenantReqs[tIdx]['Manager Consider(Approved/Waiting/Reject)']='Approved';
   }
+  if(!opts.quiet){ renderBuildingTable(); renderTenantTable(); updateAllStats(); }   // แสดงผลทันที ไม่ต้องรอเซิร์ฟเวอร์
+  let ok=true;
   if(USE_LIVE_API){
-    await apiGET({action:'acknowledge',reqNo:no,decision:'Acknowledge'});
-    await apiGET({action:'managerApprove',data:encodeURIComponent(JSON.stringify({reqNo:no,decision:'Approved',managerName:'Auto'}))});
+    const r1=await apiGET({action:'acknowledge',reqNo:no,decision:'Acknowledge'});
+    const r2=r1 ? await apiGET({action:'managerApprove',data:encodeURIComponent(JSON.stringify({reqNo:no,decision:'Approved',managerName:'Auto'}))}) : null;
+    ok=!!(r1&&r2);
   }
-  renderBuildingTable(); renderTenantTable(); updateAllStats();
-  setTimeout(()=>{doAssign(i);},300);
-  toast('✅ Acknowledge & Approved — กรุณามอบหมายช่าง');
+  if(!ok){
+    r['Admin helpdesk (Acknowledge/Reject)']=old.a; r['Building Date recording']=old.d; r['Manager Consider(Approved/Waiting/Reject)']=old.m; r['Manager Name']=old.mn;
+    if(oldT && tIdx>=0){ gData.tenantReqs[tIdx]['Admin helpdesk (Acknowledge/Reject)']=oldT.a; gData.tenantReqs[tIdx]['Manager Consider(Approved/Waiting/Reject)']=oldT.m; }
+    if(!opts.quiet){ renderBuildingTable(); renderTenantTable(); updateAllStats(); toast('❌ Acknowledge '+no+' ไม่สำเร็จ — ยังไม่ได้บันทึก กรุณาลองอีกครั้ง'); }
+    return false;
+  }
+  if(!opts.quiet){
+    setTimeout(()=>{ doAssignByNo(encodeURIComponent(no)); },300);
+    toast('✅ Acknowledge & Approved — กรุณามอบหมายช่าง');
+  }
+  return true;
 }
 async function doReject(i){
   const r=gData.buildingAssigns[i]; if(!r)return;
   const no = r['OT-AIR Work Request No.'];
   if(!confirm('⚠️ ยืนยันลบคำขอ '+no+' ถาวร?\n\nการลบนี้จะเอาข้อมูลออกจากทุกชีต (Tenant/CLS/Engineering/CS Report) และกู้คืนไม่ได้'))return;
-  if(USE_LIVE_API) await apiGET({action:'deleteRequest', reqNo:no});
+  if(USE_LIVE_API){ const _rs=await apiGET({action:'deleteRequest', reqNo:no}); if(!_rs){ _saveFailed('ลบคำขอ'); return; } }
   // เอาออกจากทุก array ในเครื่องด้วย ให้หน้าจออัปเดตทันทีไม่ต้องรอโหลดใหม่
   gData.buildingAssigns = gData.buildingAssigns.filter(x=>x['OT-AIR Work Request No.']!==no);
   gData.tenantReqs      = gData.tenantReqs.filter(x=>x['OT-AIR Work Request No.']!==no);
@@ -2962,6 +2960,7 @@ async function doReject(i){
 }
 function doAssign(i){
   const r=gData.buildingAssigns[i]; if(!r)return;
+  _exitBulkAssign();
   // ล็อคเลขคำขอ — ใช้ input readonly ไม่ให้ user เปลี่ยน
   const sel=document.getElementById('as-req');
   sel.value=r['OT-AIR Work Request No.']||'';
@@ -3017,6 +3016,7 @@ function doAssign(i){
     if(bs) bs.value=r['Billing Date Period'];
   }
 
+  _suggestAssignDefaults(r);
   openMod('mod-assign');
 }
 
@@ -3057,20 +3057,21 @@ function filterAssignRateCodes(){
       return `<option value="${code}">${code} | ${desc} ${rateInfo}${minInfo}</option>`;
     }).join('');
 }
-async function submitAssign(){
-  const reqEl=document.getElementById('as-req');
-  const req=reqEl?reqEl.value.trim():'';
-  const staff=v('as-staff'),shift=v('as-shift'),code=v('as-code'),ack=v('as-ack'),billing=v('as-billing');
-  const startDateISO=v('as-start-date'), finishDateISO=v('as-finish-date');
-  const startTime=v('as-start-time'), finishTime=v('as-finish-time');
-  if(!req||!staff){toast('⚠️ กรุณากรอกข้อมูลให้ครบ');return;}
-  if(startDateISO && finishDateISO && finishDateISO<startDateISO){toast('⚠️ วันที่ขอปิดต้องไม่ก่อนวันที่ขอเปิด');return;}
+async function _assignOne(req, vals){
+  let {staff,shift,code,ack,billing,startDateISO,finishDateISO,startTime,finishTime}=vals;
+  // V1.35: หาแถวด้วยเลขที่คำขอเสมอ (ไม่ใช้ index เพราะอาจเลื่อนเมื่อข้อมูลถูกโหลดใหม่)
+  const idx = gData.buildingAssigns.findIndex(r=>r['OT-AIR Work Request No.']===req);
+  if(vals.fromRow && idx>=0){
+    // โหมดหลายรายการ: ใช้วัน-เวลาเดิมของแต่ละคำขอ เหมือนที่หน้ามอบหมายเติมให้ตอนกดแก้ทีละรายการ
+    const r0=gData.buildingAssigns[idx];
+    startDateISO = buddhistToISO(r0['Start Date']||r0['Date']);
+    finishDateISO = buddhistToISO(r0['Finish Date']||r0['Monthly_End_Date']||r0['Start Date']||r0['Date']);
+    startTime = timeInputVal(r0['Start time']);
+    finishTime = timeInputVal(r0['Finish time']);
+  }
   // แปลงกลับเป็น พ.ศ. สำหรับบันทึกลง Sheet (รูปแบบเดิมของระบบ)
   const startDateB = startDateISO ? isoToBuddhist(startDateISO) : '';
   const finishDateB = finishDateISO ? isoToBuddhist(finishDateISO) : '';
-  // ใช้ index จาก dataset ที่ set ตอน doAssign (ไม่ต้อง findIndex อีก)
-  const preIdx = reqEl&&reqEl.dataset.idx!==undefined ? parseInt(reqEl.dataset.idx) : -1;
-  const idx = preIdx>=0 ? preIdx : gData.buildingAssigns.findIndex(r=>r['OT-AIR Work Request No.']===req);
   // ถ้าเป็นคำขอ Monthly และมีการแก้วันที่ ต้องสร้าง Remark/จำนวนชั่วโมงรวมใหม่ทุกครั้ง
   // ไม่งั้น Remark จะค้างข้อมูลเก่า ทำให้คำนวณขั้นต่ำ/ชั่วโมงผิดพลาดมหาศาล (ยึดวันที่เก่าตลอด)
   let monthlyUpdate = null;
@@ -3128,14 +3129,41 @@ async function submitAssign(){
       if(finishTime) gData.engWork[eIdx]['Finish time']=finishTime;
     }
   }
-  if(USE_LIVE_API) await apiGET({action:'assign',data:encodeURIComponent(JSON.stringify({
+  let _res=true;
+  if(USE_LIVE_API) _res = await apiGET({action:'assign',data:encodeURIComponent(JSON.stringify({
     reqNo:req,staffName:staff,shift,codeOtAir:code,billingDatePeriod:billing,
     startDate:startDateB,finishDate:finishDateB,startTime,finishTime,
     monthlyRemark: monthlyUpdate ? monthlyUpdate.remark : '',
     monthlyTotalHours: monthlyUpdate ? monthlyUpdate.totalHours : '',
     monthlyTotalDays: monthlyUpdate ? monthlyUpdate.dayCount : '',
   }))});
+  return !!_res;
+}
+
+async function submitAssign(){
+  const staff=v('as-staff'),shift=v('as-shift'),code=v('as-code'),ack=v('as-ack'),billing=v('as-billing');
+  if(window._bulkAssignNos && window._bulkAssignNos.length){
+    if(!staff){toast('⚠️ กรุณากรอกข้อมูลให้ครบ');return;}
+    if(_bulkBusy) return;
+    const nos=window._bulkAssignNos.slice(); _bulkBusy=true;
+    let ok=0,fail=0;
+    try{ await _pool(nos,3,async no=>{ (await _assignOne(no,{staff,shift,code,ack,billing,fromRow:true}))?ok++:fail++; }); }
+    finally{ _bulkBusy=false; }
+    closeMod('mod-assign'); _exitBulkAssign(); _bulkSel.clear();
+    renderBuildingTable(); renderTenantTable(); renderEngTable(); renderCSTable(); updateAllStats();
+    if(fail){ toast('⚠️ มอบหมายสำเร็จ '+ok+' รายการ ไม่สำเร็จ '+fail+' รายการ — กำลังโหลดข้อมูลล่าสุด'); reloadOpsQuiet(); }
+    else toast('✅ มอบหมาย '+ok+' รายการ → '+staff+(USE_LIVE_API?' (Sync แล้ว)':''));
+    return;
+  }
+  const reqEl=document.getElementById('as-req');
+  const req=reqEl?reqEl.value.trim():'';
+  const startDateISO=v('as-start-date'), finishDateISO=v('as-finish-date');
+  const startTime=v('as-start-time'), finishTime=v('as-finish-time');
+  if(!req||!staff){toast('⚠️ กรุณากรอกข้อมูลให้ครบ');return;}
+  if(startDateISO && finishDateISO && finishDateISO<startDateISO){toast('⚠️ วันที่ขอปิดต้องไม่ก่อนวันที่ขอเปิด');return;}
+  const ok=await _assignOne(req,{staff,shift,code,ack,billing,startDateISO,finishDateISO,startTime,finishTime});
   renderBuildingTable(); renderTenantTable(); renderEngTable(); renderCSTable(); updateAllStats();
+  if(!ok){ toast('❌ มอบหมาย '+req+' ไม่สำเร็จ — ยังไม่ได้บันทึก กรุณากดยืนยันอีกครั้ง'); reloadOpsQuiet(); return; }
   closeMod('mod-assign');
   toast('✅ มอบหมาย '+req+' → '+staff+(USE_LIVE_API?' (Sync แล้ว)':''));
 }
@@ -3215,7 +3243,7 @@ async function doEngAck(i){
   const r=gData.engWork[i]; if(!r)return;
   const no=r['OT-AIR Work Request No.'];
   r['Engineering Action(Acknowledge/Reject)']='Acknowledge';
-  if(USE_LIVE_API) await apiGET({action:'engAck',data:encodeURIComponent(JSON.stringify({reqNo:no,decision:'Acknowledge'}))});
+  if(USE_LIVE_API){ const _rs=await apiGET({action:'engAck',data:encodeURIComponent(JSON.stringify({reqNo:no,decision:'Acknowledge'}))}); if(!_rs){ _saveFailed('Engineering Acknowledge'); return; } }
   renderEngTable(); updateAllStats();
   toast('✅ Engineering Acknowledge '+no+' — กดเปิดแอร์ได้แล้ว');
 }
@@ -3223,7 +3251,7 @@ async function doEngReject(i){
   const r=gData.engWork[i]; if(!r)return;
   const no = r['OT-AIR Work Request No.'];
   if(!confirm('⚠️ ยืนยันลบงาน '+no+' ถาวร?\n\nการลบนี้จะเอาข้อมูลออกจากทุกชีต (Tenant/CLS/Engineering/CS Report) และกู้คืนไม่ได้'))return;
-  if(USE_LIVE_API) await apiGET({action:'deleteRequest', reqNo:no});
+  if(USE_LIVE_API){ const _rs=await apiGET({action:'deleteRequest', reqNo:no}); if(!_rs){ _saveFailed('ลบคำขอ'); return; } }
   gData.buildingAssigns = gData.buildingAssigns.filter(x=>x['OT-AIR Work Request No.']!==no);
   gData.tenantReqs      = gData.tenantReqs.filter(x=>x['OT-AIR Work Request No.']!==no);
   gData.engWork         = gData.engWork.filter(x=>x['OT-AIR Work Request No.']!==no);
@@ -3299,13 +3327,13 @@ async function submitEngAction(){
     r['Open_OT-Air(Date)']=date; r['Open_OT-Air(Time)']=time;
     r['Engineering Name(Open)']=name; r['Working Shift(Open)']=shift;
     r['Engineering work(Open/Cancel)']='Open'; r['Staff Name']=r['Staff Name']||name;
-    if(USE_LIVE_API) await apiGET({action:'openAircon',data:encodeURIComponent(JSON.stringify({reqNo,date,time,engName:name,shift}))});
+    if(USE_LIVE_API){ const _rs=await apiGET({action:'openAircon',data:encodeURIComponent(JSON.stringify({reqNo,date,time,engName:name,shift}))}); if(!_rs){ _saveFailed('บันทึกเปิดแอร์'); return; } }
   } else if(action==='Close'){
     r['Close_OT-Air(Date)']=date; r['Close_OT-Air(Time)']=time;
     r['Engineering Name(Close)']=name; r['Working shift(Close)']=shift;
     r['Engineering work(Close/cancel)']='Close';
     if(r['Open_OT-Air(Time)']){const d=(timeToMin(time)-timeToMin(r['Open_OT-Air(Time)'])+1440)%1440; r['Cal_Actual_Hours']=(d/60).toFixed(2);}
-    if(USE_LIVE_API) await apiGET({action:'closeAircon',data:encodeURIComponent(JSON.stringify({reqNo,date,time,engName:name,shift}))});
+    if(USE_LIVE_API){ const _rs=await apiGET({action:'closeAircon',data:encodeURIComponent(JSON.stringify({reqNo,date,time,engName:name,shift}))}); if(!_rs){ _saveFailed('บันทึกปิดแอร์'); return; } }
   }
   renderEngTable(); updateAllStats();
   closeMod('mod-eng-action');
@@ -3661,7 +3689,7 @@ async function submitMonthlyRequest(){
               isMonthly:false,
               applyMinCharge: applyMin ? 'Yes' : 'No',
             }))});
-            if(res && res.reqNo) savedNos.push(res.reqNo);
+            if(res && res.reqNo){ savedNos.push(res.reqNo); _optAdd(res.reqNo,{'Date':dateStr,'Start Date':dateStr,'Finish Date':dateStr,'Type_OT-AIR':type,'Building':bld,'Space':unit,'Name':tenantInfo['Name']||row.tenant||'','Start time':st,'Finish time':et,'Name request':name,'Tel No.':tel,'Status':'Current','Remark':remarkFull,'Apply_Min_Charge':applyMin?'Yes':'No','Code':tenantInfo['Code']||''}); }
             else hasError=true;
           }catch(e){ hasError=true; }
         } else {
@@ -3688,7 +3716,7 @@ async function submitMonthlyRequest(){
       initUnitRows();
       resetDayPattern();
       toast(`✅ สร้างคำขอแยกรายวันแล้ว ${savedNos.length} รายการ (${unitRows.length} Unit × ${dateList.length} วัน)`);
-      setTimeout(async()=>{gData={tenantReqs:[],buildingAssigns:[],engWork:[],csReport:[]};await loadAllLive();renderAllModules();},1500);
+      _afterSubmitRefresh();
     }
     if(hasError) toast('⚠️ บางรายการบันทึกไม่สำเร็จ กรุณาตรวจสอบ');
     return;
@@ -3727,7 +3755,7 @@ async function submitMonthlyRequest(){
           isMonthly:true,
           monthlyMinChargeDays: minChargeDays,
         }))});
-        if(res && res.reqNo) savedNos.push(res.reqNo);
+        if(res && res.reqNo){ savedNos.push(res.reqNo); _optAdd(res.reqNo,{'Date':sd,'Start Date':sd,'Finish Date':ed,'Monthly_End_Date':ed,'Monthly_Total_Hours':hrsTotal,'Monthly_Total_Days':days,'Type_OT-AIR':type,'Building':bld,'Space':unit,'Name':tenantInfo['Name']||row.tenant||'','Start time':st,'Finish time':et,'Name request':name,'Tel No.':tel,'Status':'Current','Remark':remarkFull,'Code':tenantInfo['Code']||''}); }
         else hasError=true;
       }catch(e){ hasError=true; }
     } else {
@@ -3755,7 +3783,7 @@ async function submitMonthlyRequest(){
     closeMod('mod-new-req');
     initUnitRows(); // reset unit rows
     toast(`✅ บันทึก Monthly OT ${savedNos.length} รายการ: ${savedNos.join(', ')} — ${days} วัน / ${hrsTotal} ชม.รวม`);
-    setTimeout(async()=>{gData={tenantReqs:[],buildingAssigns:[],engWork:[],csReport:[]};await loadAllLive();renderAllModules();},1500);
+    _afterSubmitRefresh();
   }
   if(hasError) toast('⚠️ บางรายการบันทึกไม่สำเร็จ กรุณาตรวจสอบ');
 }
@@ -3993,7 +4021,7 @@ async function submitRequest(){
           tenantName:tenantInfo['Name']||row.tenant||'',area:tenantInfo['Area']||'',
           applyMinCharge: applyMin ? 'Yes' : 'No',
         }))});
-        if(res && res.reqNo) savedNos.push(res.reqNo);
+        if(res && res.reqNo){ savedNos.push(res.reqNo); _optAdd(res.reqNo,{'Date':date,'Start Date':date,'Finish Date':date,'Type_OT-AIR':type,'Building':bld,'Space':unit,'Name':tenantInfo['Name']||row.tenant||'','Start time':start,'Finish time':end,'Name request':name,'Tel No.':tel,'Status':'Current','Remark':remark,'Apply_Min_Charge':applyMin?'Yes':'No','Code':tenantInfo['Code']||tenantInfo['Tenant_Code']||''}); }
         else hasError=true;
       }catch(e){ hasError=true; }
     } else {
@@ -4020,7 +4048,7 @@ async function submitRequest(){
 
   if(savedNos.length){
     toast(`✅ บันทึก ${savedNos.length} คำขอ: ${savedNos.join(', ')}`);
-    setTimeout(async()=>{gData={tenantReqs:[],buildingAssigns:[],engWork:[],csReport:[],passwords:[]};await loadAllLive();renderAllModules();},1500);
+    _afterSubmitRefresh();
   }
   if(hasError) toast('⚠️ บางรายการบันทึกไม่สำเร็จ กรุณาตรวจสอบ');
 }
@@ -6095,6 +6123,197 @@ async function toggleMonWidget(id, checked){
   cfg[id] = checked;
   await saveMonWidgetConfig(cfg);
   toast(checked ? '✅ เปิดแสดง Widget แล้ว (Sync ไปทุกคนแล้ว)' : '🚫 ซ่อน Widget แล้ว (Sync ไปทุกคนแล้ว)');
+}
+
+
+// ============================================================
+// V1.35 — ปรับปรุงจาก feedback ผู้ใช้ (ไม่แตะสูตร/ยอดคิดเงิน)
+// ============================================================
+var _reloading=false, _lastReload=0, _bulkBusy=false, _visListenerSet=false;
+var _bulkSel = new Set();
+var _pendingOpt = {};   // เลขคำขอที่เพิ่งสร้าง รอให้ซิงก์จาก Sheet (กันแถวหายชั่วคราว)
+
+// เพิ่มแถวที่เพิ่งบันทึกลงตารางทันที (ใช้เลขคำขอที่เซิร์ฟเวอร์ตอบกลับ)
+function _optAdd(reqNo, rec){
+  rec['OT-AIR Work Request No.']=reqNo;
+  // เติมทุกคอลัมน์ที่ Sheet มีให้เป็นค่าว่าง (เหมือนแถวจริงจากเซิร์ฟเวอร์) กันตารางอ่านค่า undefined
+  const base={'Admin helpdesk (Acknowledge/Reject)':'','Manager Consider(Approved/Waiting/Reject)':'','Staff Name':'','Code OT Air':'','Billing Date Period':'','Engineering Action(Acknowledge/Reject)':''};
+  [gData.tenantReqs,gData.buildingAssigns,gData.engWork].forEach(arr=>{
+    if(arr.some(x=>x['OT-AIR Work Request No.']===reqNo)) return;
+    const row=Object.assign({},base);
+    if(arr.length) Object.keys(arr[0]).forEach(k=>{ row[k]=''; });
+    arr.push(Object.assign(row,rec));
+  });
+  _pendingOpt[reqNo]={rec:Object.assign({},rec),ts:Date.now()};
+}
+function _afterSubmitRefresh(){
+  renderTenantTable(); renderBuildingTable(); renderEngTable(); updateAllStats();
+  setTimeout(updateNavBadges,100);
+  reloadOpsQuiet();
+}
+
+// โหลดข้อมูลล่าสุดแบบเงียบ: ไม่ล้างตารางก่อน สลับข้อมูลเมื่อได้ครบแล้วเท่านั้น
+async function reloadOpsQuiet(){
+  if(!USE_LIVE_API || _reloading) return false;
+  _reloading=true;
+  try{
+    const res = await apiGET({action:'readOps'});
+    if(!res) return false;
+    if(res.tenantReqs)      gData.tenantReqs      = dedup(res.tenantReqs);
+    if(res.buildingAssigns) gData.buildingAssigns = dedup(res.buildingAssigns);
+    if(res.engWork)         gData.engWork         = dedup(res.engWork);
+    if(res.csReport)        gData.csReport        = dedup(res.csReport);
+    // แถวที่เพิ่งสร้างแต่ Sheet ยังไม่คืนมา (เช่น โพลเริ่มก่อนบันทึกเสร็จ) ให้คงไว้ไม่เกิน 90 วินาที
+    const now=Date.now();
+    Object.keys(_pendingOpt).forEach(no=>{
+      const p=_pendingOpt[no];
+      if(gData.tenantReqs.some(x=>x['OT-AIR Work Request No.']===no) || now-p.ts>90000){ delete _pendingOpt[no]; return; }
+      const base={'Admin helpdesk (Acknowledge/Reject)':'','Manager Consider(Approved/Waiting/Reject)':'','Staff Name':'','Code OT Air':'','Billing Date Period':'','Engineering Action(Acknowledge/Reject)':''};
+      [gData.tenantReqs,gData.buildingAssigns,gData.engWork].forEach(arr=>{ const row=Object.assign({},base); if(arr.length) Object.keys(arr[0]).forEach(k=>{ row[k]=''; }); arr.push(Object.assign(row,p.rec)); });
+    });
+    try{ if(typeof syncBuildingStatusToTenant==='function') syncBuildingStatusToTenant(); }catch(e){}
+    renderTenantTable(); renderBuildingTable(); renderEngTable(); renderCSTable(); updateAllStats();
+    setTimeout(updateNavBadges,100);
+    const el=document.getElementById('cs-refresh-indicator');
+    if(el) el.textContent='อัปเดต '+new Date().toLocaleTimeString('th-TH',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+    _lastReload=Date.now();
+    return true;
+  }catch(e){ console.warn('reloadOpsQuiet:',e.message); return false; }
+  finally{ _reloading=false; }
+}
+
+// บันทึกไม่สำเร็จ: แจ้งสีแดง แล้วโหลดค่าจริงจาก Sheet กลับมาแทนค่าที่แก้ในหน้าจอ
+function _saveFailed(label){
+  toast('❌ '+label+' ไม่สำเร็จ — ยังไม่ได้บันทึก (โหลดข้อมูลล่าสุดกลับมาแล้ว) กรุณาลองอีกครั้ง');
+  reloadOpsQuiet();
+}
+
+// รันทีละกลุ่ม จำกัดจำนวนพร้อมกัน
+async function _pool(items, limit, fn){
+  const q=items.slice(); const workers=[];
+  for(let k=0;k<Math.min(limit,q.length);k++){
+    workers.push((async()=>{ while(q.length){ const it=q.shift(); try{ await fn(it); }catch(e){ console.warn('pool:',e.message); } } })());
+  }
+  await Promise.all(workers);
+}
+
+// โพลข้อมูล: ทุก 60 วินาที เฉพาะตอนแท็บเปิดอยู่ และไม่ชนกับการบันทึก
+function startBadgeTimer(){
+  if(_badgeTimer) clearInterval(_badgeTimer);
+  _badgeTimer = setInterval(()=>{
+    if(!USE_LIVE_API || !currentUser) return;
+    if(document.hidden || _submitting || _bulkBusy || _reloading) return;
+    reloadOpsQuiet();
+  }, 60000);
+  if(!_visListenerSet){
+    _visListenerSet=true;
+    document.addEventListener('visibilitychange',()=>{
+      if(!document.hidden && USE_LIVE_API && currentUser && Date.now()-_lastReload>45000 && !_submitting && !_bulkBusy) reloadOpsQuiet();
+    });
+  }
+}
+
+// ---------- Session: Refresh แล้วไม่เด้งกลับหน้า Login (หมดเมื่อปิดแท็บ หรือเกิน 12 ชม.) ----------
+function _saveSession(){
+  try{ sessionStorage.setItem('bbh_sess',JSON.stringify({r:currentRole,b:currentBuilding,u:currentUser,t:Date.now()})); }catch(e){}
+}
+document.addEventListener('DOMContentLoaded',()=>{
+  try{
+    const s=JSON.parse(sessionStorage.getItem('bbh_sess')||'null');
+    if(s && s.r && s.u && (Date.now()-s.t)<12*3600*1000){
+      currentRole=s.r; currentBuilding=s.b||'ALL'; currentUser=s.u;
+      startApp();
+    }
+  }catch(e){ try{sessionStorage.removeItem('bbh_sess');}catch(_){} }
+});
+
+// ---------- เลือกหลายรายการ (CLS) ----------
+function _bRow(no){ return gData.buildingAssigns.find(r=>r['OT-AIR Work Request No.']===no); }
+function _bIdx(no){ return gData.buildingAssigns.findIndex(r=>r['OT-AIR Work Request No.']===no); }
+function bulkToggle(noEnc,on){
+  const no=decodeURIComponent(noEnc);
+  if(on) _bulkSel.add(no); else _bulkSel.delete(no);
+  bulkUpdateBar();
+}
+function bulkToggleAll(on){
+  (window._bulkVisible||[]).forEach(no=>{ if(on) _bulkSel.add(no); else _bulkSel.delete(no); });
+  renderBuildingTable();
+}
+function bulkClear(){ _bulkSel.clear(); renderBuildingTable(); }
+// ขยายการเลือกเป็นทั้งชุด: คำขอที่ Tenant/Space/Building/ผู้แจ้ง เดียวกับที่เลือกไว้ (เฉพาะที่เห็นอยู่ในตาราง)
+function bulkExpandSame(){
+  const keyOf=r=>[r['Building'],r['Space'],r['Name'],r['Name request']].join('|');
+  const keys=new Set([..._bulkSel].map(no=>_bRow(no)).filter(Boolean).map(keyOf));
+  (window._bulkVisible||[]).forEach(no=>{ const r=_bRow(no); if(r && keys.has(keyOf(r))) _bulkSel.add(no); });
+  renderBuildingTable();
+}
+function bulkUpdateBar(){
+  const bar=document.getElementById('bulk-bar'); if(!bar) return;
+  const n=_bulkSel.size;
+  if(!n){ bar.style.display='none'; bar.innerHTML=''; return; }
+  const pend=[..._bulkSel].filter(no=>{ const r=_bRow(no); const a=String((r&&r['Admin helpdesk (Acknowledge/Reject)'])||'').toLowerCase(); return r && a!=='acknowledge' && a!=='reject'; }).length;
+  bar.style.display='flex';
+  bar.innerHTML=`<strong style="color:var(--accent)">เลือก ${n} รายการ</strong>
+    <button class="btn btn-g btn-sm" onclick="bulkAck()" ${pend?'':'disabled'}>✓ Ack ที่เลือก (${pend})</button>
+    <button class="btn btn-p btn-sm" onclick="bulkAssign()">👷 มอบหมายที่เลือก</button>
+    <button class="btn btn-o btn-sm" onclick="bulkExpandSame()" title="เลือกคำขอของ Tenant/Space/ผู้แจ้งเดียวกันที่เห็นอยู่ในตาราง">เลือกทั้งชุด</button>
+    <button class="btn btn-o btn-sm" onclick="bulkClear()">ล้างที่เลือก</button>`;
+}
+async function bulkAck(){
+  if(_bulkBusy) return;
+  const nos=[..._bulkSel].filter(no=>{ const r=_bRow(no); const a=String((r&&r['Admin helpdesk (Acknowledge/Reject)'])||'').toLowerCase(); return r && a!=='acknowledge' && a!=='reject'; });
+  if(!nos.length){ toast('ไม่มีรายการที่รอ Ack ในที่เลือก'); return; }
+  if(!confirm('Acknowledge '+nos.length+' รายการที่เลือก?\n\nระบบจะ Acknowledge & Approved ทุกรายการ แล้วให้เลือก "มอบหมายที่เลือก" ต่อได้')) return;
+  _bulkBusy=true; let ok=0, fail=0;
+  try{
+    await _pool(nos,3,async no=>{ const i=_bIdx(no); if(i<0){fail++;return;} (await doAck(i,{quiet:true}))?ok++:fail++; });
+  } finally { _bulkBusy=false; }
+  renderBuildingTable(); renderTenantTable(); updateAllStats(); setTimeout(updateNavBadges,100);
+  if(fail){ toast('⚠️ Ack สำเร็จ '+ok+' รายการ ไม่สำเร็จ '+fail+' รายการ (รายการที่ไม่สำเร็จยังรอ Ack อยู่)'); }
+  else toast('✅ Ack '+ok+' รายการแล้ว — เลือก "มอบหมายที่เลือก" เพื่อกำหนดช่าง/Rate Code ครั้งเดียว');
+}
+function bulkAssign(){
+  const nos=[..._bulkSel].filter(no=>{ const r=_bRow(no); return r && String(r['Admin helpdesk (Acknowledge/Reject)']||'').toLowerCase()!=='reject'; });
+  if(!nos.length){ toast('ไม่มีรายการที่เลือก'); return; }
+  const blds=[...new Set(nos.map(no=>_bRow(no)['Building']||''))];
+  if(blds.length>1){ toast('⚠️ รายการที่เลือกอยู่คนละอาคาร ('+blds.join(', ')+') กรุณาเลือกทีละอาคารเพราะ Rate Code แยกตามอาคาร'); return; }
+  window._bulkAssignNos=nos;
+  const sel=document.getElementById('as-req');
+  sel.value='ชุด '+nos.length+' รายการ'; sel.dataset.idx='-1';
+  const d=document.getElementById('as-req-date');
+  if(d) d.textContent='ใช้วัน-เวลาตามที่ Tenant ขอของแต่ละรายการ (ไม่เปลี่ยน) — กำหนดเฉพาะช่าง/กะ/Rate Code/วันวางบิล';
+  ['as-start-date','as-finish-date','as-start-time','as-finish-time'].forEach(id=>{ const el=document.getElementById(id); if(el){ el.value=''; el.disabled=true; } });
+  currentAssignBuilding=blds[0]||'';
+  const lv=document.getElementById('as-level'); if(lv) lv.value='';
+  filterAssignRateCodes();
+  const cs=document.getElementById('as-code'); if(cs) cs.value='';
+  const bs=document.getElementById('as-billing'); if(bs) bs.value='';
+  const hint=document.getElementById('as-suggest-hint'); if(hint) hint.style.display='none';
+  const sd=document.getElementById('as-code-desc'); if(sd) sd.style.display='none';
+  openMod('mod-assign');
+}
+function _exitBulkAssign(){
+  window._bulkAssignNos=null;
+  ['as-start-date','as-finish-date','as-start-time','as-finish-time'].forEach(id=>{ const el=document.getElementById(id); if(el) el.disabled=false; });
+}
+
+// ---------- หน้ามอบหมาย: เสนอ Rate Code/วันวางบิลจากคำขอก่อนหน้าของ Tenant+Space เดียวกัน (ให้ CLS ตรวจก่อนยืนยันเสมอ) ----------
+function _suggestAssignDefaults(r){
+  try{
+    const hint=document.getElementById('as-suggest-hint'); if(!hint) return;
+    hint.style.display='none';
+    if(r['Code OT Air'] && r['Billing Date Period']) return;
+    const prev=[...gData.buildingAssigns].reverse().find(x=>x!==r
+      && x['Building']===r['Building'] && x['Space']===r['Space'] && String(x['Name']||'')===String(r['Name']||'')
+      && x['Code OT Air'] && String(x['Admin helpdesk (Acknowledge/Reject)']||'').toLowerCase()!=='reject');
+    if(!prev) return;
+    const used=[];
+    const codeSel=document.getElementById('as-code');
+    if(!r['Code OT Air'] && codeSel && [...codeSel.options].some(o=>o.value===prev['Code OT Air'])){ codeSel.value=prev['Code OT Air']; if(typeof showRateDesc==='function') showRateDesc(prev['Code OT Air']); used.push('Rate Code'); }
+    const bs=document.getElementById('as-billing');
+    if(!r['Billing Date Period'] && bs && prev['Billing Date Period'] && [...bs.options].some(o=>o.value===String(prev['Billing Date Period']))){ bs.value=String(prev['Billing Date Period']); used.push('วันวางบิล'); }
+    if(used.length){ hint.style.display='block'; hint.textContent='💡 เสนอ '+used.join(' และ ')+' จากคำขอก่อนหน้า ('+prev['OT-AIR Work Request No.']+') — กรุณาตรวจสอบให้ถูกต้องก่อนกดยืนยัน'; }
+  }catch(e){ console.warn('suggest:',e.message); }
 }
 
 </script>
