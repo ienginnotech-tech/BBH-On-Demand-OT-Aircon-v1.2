@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
 <title>BBH On-demand OT Aircon V1.0</title>
+<!-- V1.36: CLS กด Assign แล้วคิดค่าใช้จ่ายทันที (ใช้คู่กับ Apps Script v31.2), รายงาน Yardi ใช้วันสิ้นสุดที่ CLS ยืนยันเมื่อไม่มีวันปิดจาก ENG -->
 <!-- V1.35: แสดงแถวทันที, Refresh ไม่เด้ง Login, ตรวจผลบันทึก, ACK/มอบหมายหลายรายการ, ลดการโพล -->
 <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Sarabun:wght@400;700&display=swap" rel="stylesheet">
 <style>
@@ -1859,6 +1860,7 @@ body[data-theme="light"] .auth-divider{color:rgba(255,255,255,.5)}
       <div class="fg"><label class="flabel">วันที่ขอปิด</label><input class="finput" type="date" id="as-finish-date"></div>
       <div class="fg"><label class="flabel">เวลาเปิด</label><input class="finput" type="time" id="as-start-time"></div>
       <div class="fg"><label class="flabel">เวลาปิด</label><input class="finput" type="time" id="as-finish-time"></div>
+      <div class="fg full" style="font-size:11px;color:var(--text2,#8b949e);padding:2px 2px 4px">💰 เมื่อกดยืนยัน ระบบจะคิดค่าใช้จ่ายทันที จากเวลาเปิด-ปิดและ Rate Code ที่ระบุนี้ (Engineering ยังบันทึกเวลาเปิด-ปิดจริงได้ แต่ไม่เปลี่ยนยอดที่ยืนยันแล้ว) — กรุณาตรวจสอบเวลาให้ถูกต้องก่อนกดยืนยัน</div>
       <div class="fg"><label class="flabel">ช่าง</label><select class="fselect" id="as-staff"><option>A</option><option>B</option><option>C</option></select></div>
       <div class="fg"><label class="flabel">Shift</label><select class="fselect" id="as-shift"><option>Day</option><option>Afternoon</option><option>Night</option></select></div>
       <div class="fg"><label class="flabel">Tenant_Level Charge</label><select class="fselect" id="as-level" onchange="filterAssignRateCodes()">
@@ -3137,7 +3139,15 @@ async function _assignOne(req, vals){
     monthlyTotalHours: monthlyUpdate ? monthlyUpdate.totalHours : '',
     monthlyTotalDays: monthlyUpdate ? monthlyUpdate.dayCount : '',
   }))});
-  return !!_res;
+  return _res||false;
+}
+
+// V1.36: ข้อความแสดงผลค่าใช้จ่ายที่ server คำนวณให้ตอน Assign
+function _costMsg(c){
+  if(!c) return '';
+  if(c.calculated) return ' · 💰 '+Number(c.total).toLocaleString('th-TH',{minimumFractionDigits:2,maximumFractionDigits:2})+' บาท ('+Number(c.hours).toFixed(2)+' ชม.)';
+  if(c.kept) return ' · คงยอดเดิม (ENG ปิดแอร์แล้ว)';
+  return ' · ⚠️ ยังไม่คิดค่าใช้จ่าย: '+(c.reason||'');
 }
 
 async function submitAssign(){
@@ -3146,13 +3156,16 @@ async function submitAssign(){
     if(!staff){toast('⚠️ กรุณากรอกข้อมูลให้ครบ');return;}
     if(_bulkBusy) return;
     const nos=window._bulkAssignNos.slice(); _bulkBusy=true;
-    let ok=0,fail=0;
-    try{ await _pool(nos,3,async no=>{ (await _assignOne(no,{staff,shift,code,ack,billing,fromRow:true}))?ok++:fail++; }); }
+    let ok=0,fail=0,sumCost=0,noCost=0;
+    try{ await _pool(nos,3,async no=>{ const rr=await _assignOne(no,{staff,shift,code,ack,billing,fromRow:true}); if(rr){ ok++; const c=rr&&rr.cost; if(c&&c.calculated) sumCost+=Number(c.total)||0; else if(c&&!c.kept) noCost++; } else fail++; }); }
     finally{ _bulkBusy=false; }
     closeMod('mod-assign'); _exitBulkAssign(); _bulkSel.clear();
     renderBuildingTable(); renderTenantTable(); renderEngTable(); renderCSTable(); updateAllStats();
     if(fail){ toast('⚠️ มอบหมายสำเร็จ '+ok+' รายการ ไม่สำเร็จ '+fail+' รายการ — กำลังโหลดข้อมูลล่าสุด'); reloadOpsQuiet(); }
-    else toast('✅ มอบหมาย '+ok+' รายการ → '+staff+(USE_LIVE_API?' (Sync แล้ว)':''));
+    else{
+      toast('✅ มอบหมาย '+ok+' รายการ → '+staff+(USE_LIVE_API?' (Sync แล้ว)':'')+(sumCost?' · 💰 รวม '+sumCost.toLocaleString('th-TH',{minimumFractionDigits:2,maximumFractionDigits:2})+' บาท':'')+(noCost?' · ⚠️ '+noCost+' รายการยังไม่คิดค่าใช้จ่าย (เวลาไม่ครบ/ไม่มีอัตรา) — เปิดแก้ทีละรายการ':''),noCost?9000:6000);
+      if(USE_LIVE_API) setTimeout(reloadOpsQuiet,800);
+    }
     return;
   }
   const reqEl=document.getElementById('as-req');
@@ -3165,7 +3178,9 @@ async function submitAssign(){
   renderBuildingTable(); renderTenantTable(); renderEngTable(); renderCSTable(); updateAllStats();
   if(!ok){ toast('❌ มอบหมาย '+req+' ไม่สำเร็จ — ยังไม่ได้บันทึก กรุณากดยืนยันอีกครั้ง'); reloadOpsQuiet(); return; }
   closeMod('mod-assign');
-  toast('✅ มอบหมาย '+req+' → '+staff+(USE_LIVE_API?' (Sync แล้ว)':''));
+  const _c=ok&&ok.cost;
+  toast('✅ มอบหมาย '+req+' → '+staff+(USE_LIVE_API?' (Sync แล้ว)':'')+_costMsg(_c),(_c&&!_c.calculated&&!_c.kept)?9000:6000);
+  if(USE_LIVE_API) setTimeout(reloadOpsQuiet,800);
 }
 
 // ============================================================
@@ -5458,7 +5473,7 @@ function generateYADI() {
   // ถ้าไม่ใส่ ใช้ POSTMONTH ตามรอบวางบิลจริงเหมือนเดิม (ตัด Rejected ออกเสมอทั้ง 2 โหมด)
   var filtered = csData.filter(function(r) {
     if (rejectMap[r['OT-AIR Work Request No.']] || isRejectedReq(r)) return false; // ตัด Rejected/ยกเลิก ออกเสมอ ห้ามคิดเงินลูกค้า
-    var closeD = r['Close_OT-Air(Date)'] || r['Open_OT-Air(Date)'] || r['Start Date'] || r['Date'] || '';
+    var closeD = r['Close_OT-Air(Date)'] || r['Finish Date'] || r['Open_OT-Air(Date)'] || r['Start Date'] || r['Date'] || '';
     var dObj = parseDate(closeD);
     if (!dObj || isNaN(dObj)) return false;
     if (useRange) {
@@ -5522,7 +5537,7 @@ function generateYADI() {
     var tcode   = r['Code'] || '';
     var startD  = r['Start Date'] || r['Date'] || '';
     var bilDay  = billingMap[r['OT-AIR Work Request No.']] || '5';
-    var closeD  = r['Close_OT-Air(Date)'] || r['Open_OT-Air(Date)'] || startD;
+    var closeD  = r['Close_OT-Air(Date)'] || r['Finish Date'] || r['Open_OT-Air(Date)'] || startD;
     var dates   = uniformDates || calcDates(closeD, bilDay);
     var amount  = parseFloat(String(r['Total Cost OT.Air(Rate Charge+Area)_THB']||'0').replace(/,/g,'')) || 0;
     var openT   = r['Open_OT-Air(Time)'] || r['Start time'] || '';
